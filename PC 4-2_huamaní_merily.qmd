@@ -1,0 +1,286 @@
+---
+title: "PC 4-2_huamaní_merily"
+author: "HUAMANÍ MERILY"
+format: html
+editor: visual
+---
+
+## Cargar e instalar paquetes
+
+```{r}
+install.packages("mice")
+install.packages("ggmice")
+```
+
+```{r}
+library(mice)
+library(tidyverse)
+library(here)
+library(rio)
+library(ggmice)
+library(gtsummary)
+```
+
+Data:
+
+```{r}
+cirrosis <- read_csv("Cirrosis.csv")
+
+head(cirrosis)
+```
+
+##  1. Imputación de datos
+
+### 1.1 Datos perdidos 
+
+```{r}
+colSums(is.na(cirrosis))
+```
+
+## 2. Mapa de calor con datos perdidos
+
+```{r}
+cirrosis |>
+  select(
+    Edad,
+    Sexo,
+    Ascitis,
+    Edema,
+    Bilirrubina,
+    Albumina,
+    Plaquetas
+  ) |>
+  ggmice::plot_pattern(
+    square = TRUE,
+    rotate = TRUE
+  )
+```
+
+Interpretación:\
+En el mapa de calor puedo observar que casi todas las variables del dataset están completas, excepto Ascitis, que presenta 106 valores perdidos. El resto de variables no muestra datos faltantes, por eso aparecen completamente en azul. Además, se identifica un solo patrón de pérdida, lo que significa que siempre que falta un dato, corresponde únicamente a la misma variable (Ascitis). En total, el dataset tiene 117 valores perdidos, concentrados principalmente en esta variable. Esto facilita la imputación porque los datos faltantes no están distribuidos de forma compleja entre varias variables.
+
+## 2.1 Imputación de datos usando MICE
+
+```{r}
+data_sm <- cirrosis
+```
+
+##  3. Comparación de participantes con y sin valores perdidos
+
+### 3.1. Bilurrubina
+
+```{r}
+tabla_bilirrubina <- cirrosis |>
+  select(
+    Edad, Sexo, Ascitis, Aracnoides, Edema,
+    Bilirrubina, Albumina, Cobre, Fosfatasa_Alcalina,
+    Trigliceridos, Plaquetas, Tiempo_Protrombina
+  ) |>
+  mutate(
+    missing = factor(
+      is.na(Bilirrubina),
+      levels = c(FALSE, TRUE),
+      labels = c("Sin valores perdidos", "Con valores perdidos")
+    )
+  ) |>
+  tbl_summary(
+    by = missing,
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) |>
+  modify_caption("Características de los participantes según valor perdido en **Bilirrubina**") |>
+  bold_labels()
+
+```
+
+### 3.2. Albúmina
+
+```{r}
+tabla_albumina <- cirrosis |>
+  select(
+    Edad, Sexo, Ascitis, Aracnoides, Edema,
+    Bilirrubina, Albumina, Cobre, Fosfatasa_Alcalina,
+    Trigliceridos, Plaquetas, Tiempo_Protrombina
+  ) |>
+  mutate(
+    missing = factor(
+      is.na(Albumina),
+      levels = c(FALSE, TRUE),
+      labels = c("Sin valores perdidos", "Con valores perdidos")
+    )
+  ) |>
+  tbl_summary(
+    by = missing,
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) |>
+  modify_caption("Características de los participantes según valor perdido en **Albumina**") |>
+  bold_labels()
+```
+
+```{r}
+tabla <- tbl_merge(
+  tbls = list(tabla_bilirrubina, tabla_albumina),
+  tab_spanner = c("**Bilirrubina**", "**Albumina**")
+)
+```
+
+```{r}
+tabla
+```
+
+Interpretación:\
+La comparación entre los participantes con y sin valores perdidos en las variables Bilirrubina y Albumina muestra que, en general, ambos grupos presentan características clínicas similares. No se observan diferencias marcadas en variables demográficas ni bioquímicas, lo que sugiere que la presencia de valores faltantes no depende de un perfil particular de pacientes.
+
+##  4. Proceso de Imputación 
+
+```{r}
+input_data =
+  data_sm |>
+    dplyr::select(
+      Edad,
+      Sexo,
+      Ascitis,
+      Edema,
+      Bilirrubina,
+      Albumina,
+      Plaquetas
+    ) |>
+    mutate(
+      Sexo = as.factor(Sexo),
+      Ascitis = as.factor(Ascitis),
+      Edema = as.factor(Edema)
+    )
+```
+
+```{r}
+names(data_imputada_l)
+```
+
+```{r}
+data_imputada =
+  mice(
+    input_data,
+    m = 20,
+    method = c(
+      "pmm",      # Edad
+      "logreg",   # Sexo (binaria)
+      "logreg",   # Ascitis (binaria)
+      "polyreg",  # Edema (NO binaria → requiere polyreg)
+      "pmm",      # Bilirrubina
+      "pmm",      # Albumina
+      "pmm"       # Plaquetas
+    ),
+    maxit = 20,
+    seed = 3,
+    print = FALSE
+  )
+```
+
+Interpretación:\
+Utilicé distintos métodos de imputación según el tipo de variable.
+
+-   Variables continuas (Edad, Bilirrubina, Albúmina y Plaquetas): Apliqué **pmm**, porque permite obtener valores imputados que se mantienen dentro de rangos realistas y similares a los datos observados.
+
+-   Variables binarias (Sexo y Ascitis) utilicé **logreg**, que es el método adecuado cuando solo hay dos categorías.
+
+-   Variable no binaria (Edema): Use **polyreg**, ya que este método sí permite imputar variables con más de dos niveles.
+
+Con esta configuración generé las 20 imputaciones necesarias para continuar con el análisis de manera consistente.
+
+### 4.1 Data Imputa
+
+```{r}
+data_imputada
+```
+
+## 5. Analizar datos imputados
+
+Tal como en la guía, utilice la función `ggmice()` para comparar visualmente la distribución de los valores observados e imputados.\
+En mi dataset, las variables continuas imputadas son Albumina y Bilirrubina.
+
+-   Para la variable Albumina
+
+    ```{r}
+    ggmice(data_imputada, aes(x = .imp, y = Albumina)) +
+      geom_jitter(height = 0, width = 0.25) +
+      geom_boxplot(width = 0.5, size = 1, alpha = 0.55, outlier.shape = NA) +
+      labs(x = "Imputation number")
+    ```
+
+    Interpretación:\
+    La distribución de los valores imputados de albumina es muy similar a la de los valores observados. Los boxplots se superponen y los puntos imputados caen dentro del rango observado, lo que indica que la imputación generó valores plausibles y consistentes con la distribución real de la variable.
+
+-   Para la variable Bilirrubina
+
+    ```{r}
+    ggmice(data_imputada, aes(x = .imp, y = Albumina)) +
+      geom_jitter(height = 0, width = 0.25) +
+      geom_boxplot(width = 0.5, size = 1, alpha = 0.55, outlier.shape = NA) +
+      labs(x = "Imputation number")
+    ```
+
+    Interpretación:\
+    Los valores imputados de bilirrubina se encuentran dentro del rango de los valores observados y siguen una distribución similar. Esto indica que la imputación fue adecuada y generó valores coherentes con el comportamiento real de la variable.
+
+#### 5.1 Comparación de datos observados e imputados para una variable categórica
+
+Realice la misma comparación para la variable Ascitis, que es categórica.
+
+```{r}
+data_imputada_l <- complete(data_imputada, "long", include = TRUE)
+```
+
+```{r}
+data_imputada_l <- data_imputada_l %>% 
+  mutate(
+    imputed = .imp > 0,
+    imputed = factor(imputed,
+                     levels = c(FALSE, TRUE),
+                     labels = c("Observado", "Imputado"))
+  )
+
+prop.table(table(data_imputada_l$Ascitis,
+                 data_imputada_l$imputed),
+           margin = 2)
+
+```
+
+Interpretación:\
+Las proporciones de Ascitis observadas e imputadas son prácticamente iguales. En los datos originales, el 92.3% de los pacientes no presenta ascitis y 7.7% sí la presenta; después de la imputación, estas proporciones se mantienen casi idénticas (92.28% y 7.71%, respectivamente). Esto indica que el proceso de imputación no distorsionó la distribución real de la variable y que los valores imputados son consistentes y plausibles con respecto a los datos observados.
+
+## 6. Procedimientos adicionales
+
+```{r}
+tabla_multi <-
+  data_imputada |> 
+  with(glm(Ascitis ~ Edad + Sexo + Edema +
+             Bilirrubina + Albumina + Plaquetas,
+           family = binomial(link = "logit"))) |> 
+  tbl_regression(
+    exponentiate = TRUE,
+    label = list(
+      Edad ~ "Edad (años)",
+      Sexo ~ "Sexo",
+      Edema ~ "Edema",
+      Bilirrubina ~ "Bilirrubina (mg/dL)",
+      Albumina ~ "Albúmina (g/dL)",
+      Plaquetas ~ "Plaquetas"
+    )
+  ) |>
+  bold_p(t = 0.05) |>
+  modify_header(estimate = "**OR ajustado**", p.value = "**p valor** ")
+```
+
+```{r}
+tabla_multi
+```
+
+Interpretación: \
+En el modelo ajustado, los factores que realmente se asociaron con la presencia de ascitis fueron el edema severo, la bilirrubina y la albúmina.
+
+El edema severo aumentó notablemente la probabilidad de ascitis, mientras que la bilirrubina elevada también incrementó el riesgo. Por el contrario, niveles más altos de albúmina se asociaron con menor probabilidad de presentar ascitis. La edad mostró significancia estadística pero con un efecto muy pequeño, y el sexo, las plaquetas y el edema leve no mostraron asociaciones importantes.
